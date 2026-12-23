@@ -1,6 +1,6 @@
 'use client'
 
-import EreaderOverlay from '@/components/ereader/EreaderOverlay'
+import EreaderOverlay from '@/fork/ForkEreaderOverlay'
 import { useUser } from '@/contexts/UserContext'
 import { createContext, ReactNode, useCallback, useContext, useMemo, useState } from 'react'
 
