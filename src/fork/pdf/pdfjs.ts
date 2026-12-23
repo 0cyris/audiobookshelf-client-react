@@ -6,6 +6,31 @@ export const EXPECTED_PDFJS_VERSION = '5.5.207'
 export interface PdfViewport {
   width: number
   height: number
+  convertToViewportPoint: (x: number, y: number) => [number, number]
+  convertToViewportRectangle: (rect: number[]) => [number, number, number, number]
+}
+
+export interface PdfTextItem {
+  str: string
+  hasEOL: boolean
+  /** [a, b, c, d, x, y] */
+  transform: number[]
+  height: number
+}
+
+export interface PdfAnnotation {
+  subtype: string
+  rect: number[]
+  /** Only set when PDF.js accepts the protocol */
+  url?: string
+  dest?: unknown
+}
+
+export interface PdfOutlineNode {
+  title: string
+  dest: unknown
+  url?: string | null
+  items: PdfOutlineNode[]
 }
 
 export interface PdfRenderTask {
@@ -18,11 +43,17 @@ export interface PdfPageProxy {
   getViewport: (options: { scale: number; rotation?: number }) => PdfViewport
   render: (options: { canvas: HTMLCanvasElement; viewport: PdfViewport; transform?: number[] }) => PdfRenderTask
   streamTextContent: () => ReadableStream
+  /** Items without `str` are marks, not text */
+  getTextContent: () => Promise<{ items: (PdfTextItem | { str?: undefined })[] }>
+  getAnnotations: (options: { intent: 'display' }) => Promise<PdfAnnotation[]>
 }
 
 export interface PdfDocumentProxy {
   numPages: number
   getPage: (pageNumber: number) => Promise<PdfPageProxy>
+  getOutline: () => Promise<PdfOutlineNode[] | null>
+  getDestination: (name: string) => Promise<unknown[] | null>
+  getPageIndex: (ref: unknown) => Promise<number>
 }
 
 export interface PdfLoadingTask {
@@ -31,6 +62,7 @@ export interface PdfLoadingTask {
 }
 
 export interface PdfTextLayer {
+  textDivs: HTMLElement[]
   render: () => Promise<void>
   cancel: () => void
 }

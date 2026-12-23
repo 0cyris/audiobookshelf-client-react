@@ -1,0 +1,8 @@
+/* Not a CSS module, because a module renames the highlights */
+::highlight(fork-pdf-match) {
+  background-color: rgb(250 204 21 / 0.4);
+}
+
+::highlight(fork-pdf-match-active) {
+  background-color: rgb(249 115 22 / 0.65);
+}

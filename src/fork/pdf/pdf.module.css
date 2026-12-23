@@ -60,3 +60,19 @@
 .textLayer[data-main-rotation='270'] {
   transform: rotate(270deg) translateX(-100%);
 }
+
+.linkLayer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.linkLayer a {
+  position: absolute;
+  border-radius: 2px;
+  pointer-events: auto;
+}
+
+.linkLayer a:hover {
+  background-color: rgb(250 204 21 / 0.25);
+}
