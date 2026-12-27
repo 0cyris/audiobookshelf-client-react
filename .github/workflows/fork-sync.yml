@@ -1,0 +1,127 @@
+# Merge the client release that the upstream server uses, then build and publish it with the
+# fork's PDF reader as <tag>-fork.<number>. The server fork downloads that release.
+
+name: Sync and release fork client
+
+on:
+  schedule:
+    # Daily at 05:00 UTC, one hour before the server sync
+    - cron: '0 5 * * *'
+  # A manual start always publishes. Use it after a change to the PDF reader.
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fork-sync
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out master
+        uses: actions/checkout@v4
+        with:
+          ref: master
+          fetch-depth: 0
+          # Upstream code runs in the build. Do not leave the token in .git/config.
+          persist-credentials: false
+
+      - name: Find the client release that the upstream server uses
+        id: plan
+        run: |
+          tag=$(curl -fsSL --retry 3 https://raw.githubusercontent.com/audiobookshelf/audiobookshelf/master/package.json | jq -r '.clientReactRelease // ""')
+          if ! [[ "$tag" =~ ^v[0-9][0-9A-Za-z.-]*$ ]]; then
+            echo "::error::The upstream server package.json has no valid clientReactRelease: '$tag'"
+            exit 1
+          fi
+          last=$(git ls-remote --tags origin "refs/tags/$tag-fork.*" | sed -nE 's/.*-fork\.([0-9]+)$/\1/p' | sort -n | tail -1)
+
+          publish=true
+          if [ -n "$last" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            publish=false
+            echo "$tag-fork.$last is published. Nothing to do."
+          fi
+          {
+            echo "upstream_tag=$tag"
+            echo "release_tag=$tag-fork.$((${last:-0} + 1))"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Merge the upstream tag, or stop on a conflict
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.plan.outputs.upstream_tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git fetch --no-tags https://github.com/audiobookshelf/audiobookshelf-client-react.git "refs/tags/$TAG"
+          upstream=$(git rev-parse 'FETCH_HEAD^{commit}')
+
+          if ! git merge-base --is-ancestor "$upstream" HEAD; then
+            git merge --no-ff --no-commit "$upstream" || true
+
+            # Keep our version of every workflow file. GITHUB_TOKEN cannot push changes to them.
+            git checkout HEAD -- .github/workflows
+            # Files that this fork deleted and upstream changed
+            git diff --name-only --diff-filter=U -- .github/workflows | xargs -r git rm -f -q
+            git diff --cached --name-only --diff-filter=A -- .github/workflows | xargs -r git rm -f -q
+            git ls-files --others --exclude-standard -- .github/workflows | xargs -r rm -f
+
+            conflicts=$(git diff --name-only --diff-filter=U)
+            if [ -n "$conflicts" ]; then
+              git merge --abort
+              echo "::error::The merge of $TAG has conflicts. See the repair table in FORK.md of the server fork. Files:" $conflicts
+              exit 1
+            fi
+            git commit -m "Merge upstream $TAG"
+          fi
+
+          # Fails if master is already on a later client than the server uses
+          version=$(jq -r .version package.json)
+          if [ "v$version" != "$TAG" ]; then
+            echo "::error::The client version is $version, but the upstream server uses $TAG"
+            exit 1
+          fi
+
+      - name: Setup pnpm
+        if: steps.plan.outputs.publish == 'true'
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js
+        if: steps.plan.outputs.publish == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        if: steps.plan.outputs.publish == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint, types, strings and locales
+        if: steps.plan.outputs.publish == 'true'
+        run: pnpm check
+
+      - name: Fork tests
+        if: steps.plan.outputs.publish == 'true'
+        run: pnpm test:spec 'cypress/tests/fork/*.cy.ts'
+
+      - name: Build the runtime archive
+        if: steps.plan.outputs.publish == 'true'
+        run: |
+          pnpm build
+          pnpm assemble-runtime
+          tar -czf audiobookshelf-client-runtime.tar.gz -C dist client-react
+
+      - name: Push master and publish the release
+        if: steps.plan.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.plan.outputs.release_tag }}
+          UPSTREAM_TAG: ${{ steps.plan.outputs.upstream_tag }}
+        run: |
+          git push "https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git" HEAD:refs/heads/master
+          gh release create "$TAG" audiobookshelf-client-runtime.tar.gz --repo "$GITHUB_REPOSITORY" --target "$(git rev-parse HEAD)" \
+            --title "$TAG" --notes "Upstream client $UPSTREAM_TAG with the fork's PDF reader."
